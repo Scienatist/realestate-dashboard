@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리 부부의 부동산 투자 대시보드</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS & JS for Maps -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Chart.js for Graphs -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Pretendard', sans-serif; background-color: #f3f4f6; }
+        #map { height: 100%; width: 100%; border-radius: 0.5rem; z-index: 1; }
+        .custom-popup .leaflet-popup-content-wrapper { border-radius: 0.5rem; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm py-4 px-6 flex justify-between items-center z-10 relative">
+        <h1 class="text-2xl font-bold text-gray-800 flex items-center gap-2">
+            🏠 Gyeonggi Real Estate <span class="text-sm font-normal text-gray-500 bg-gray-100 px-2 py-1 rounded-full">경기도 관심매물 분석</span>
+        </h1>
+        <div class="text-sm text-gray-500">최근 업데이트: <span id="update-date" class="font-semibold text-blue-600">오늘</span></div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- Left Sidebar (Details & Charts) -->
+        <aside class="w-1/3 bg-white border-r border-gray-200 p-6 overflow-y-auto flex flex-col gap-6 shadow-[4px_0_24px_rgba(0,0,0,0.05)] z-10">
+            
+            <div id="default-message" class="text-center text-gray-500 mt-10">
+                <p class="text-4xl mb-4">📍</p>
+                <p>지도에서 마커를 클릭하면<br>상세 정보와 차트가 표시됩니다.</p>
+            </div>
+
+            <!-- Detail Card (Hidden by default) -->
+            <div id="detail-card" class="hidden flex-col gap-4">
+                <div>
+                    <div class="flex items-center gap-2 mb-1">
+                        <span id="badge-reg" class="text-xs px-2 py-1 rounded font-bold">규제여부</span>
+                        <h2 id="apt-name" class="text-xl font-bold text-gray-800">아파트명</h2>
+                    </div>
+                    <p id="apt-desc" class="text-sm text-gray-600">설명</p>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                        <p class="text-xs text-blue-500 font-semibold mb-1">매매가</p>
+                        <p id="price-sale" class="text-lg font-bold text-blue-900">0억</p>
+                    </div>
+                    <div class="bg-green-50 p-4 rounded-lg border border-green-100">
+                        <p class="text-xs text-green-600 font-semibold mb-1">전세가</p>
+                        <p id="price-jeonse" class="text-lg font-bold text-green-900">0억</p>
+                    </div>
+                </div>
+
+                <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 flex justify-between items-center">
+                    <div>
+                        <p class="text-xs text-gray-500 font-semibold">전세가율 (투자 갭)</p>
+                        <p id="gap-ratio" class="text-xl font-bold text-gray-800 mt-1">0% <span id="gap-price" class="text-sm font-normal text-gray-500 ml-1">(갭 0억)</span></p>
+                    </div>
+                </div>
+
+                <!-- Chart Container -->
+                <div class="mt-4">
+                    <h3 class="text-sm font-bold text-gray-700 mb-2">매매 vs 전세 비교</h3>
+                    <div class="h-48 w-full">
+                        <canvas id="priceChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Right Map Area -->
+        <section class="flex-1 relative bg-gray-200">
+            <div id="map"></div>
+        </section>
+    </main>
+
+    <script>
+        // =========================================================================
+        // 🛑 PYTHON INJECTION POINT 🛑
+        // Python 스크립트가 실행될 때 아래 DATA_PAYLOAD 변수의 내용을 실제 데이터로 바꿔치기 합니다.
+        // =========================================================================
+        const DATA_PAYLOAD = [
+            { name: "과천시 푸르지오써밋", lat: 37.4294, lng: 126.9875, sale: 180000, jeonse: 90000, reg: "투기과열지구", desc: "강남 접근성 최상, 지식정보타운 호재. 자연환경과 학군이 우수함." },
+            { name: "성남 분당구 파크뷰", lat: 37.3639, lng: 127.1069, sale: 155000, jeonse: 85000, reg: "비규제", desc: "분당의 대장주. 훌륭한 학군과 탄천 인프라. 리모델링/재건축 기대감." },
+            { name: "용인 수지구 롯데캐슬", lat: 37.3135, lng: 127.0805, sale: 110000, jeonse: 65000, reg: "비규제", desc: "신분당선 성복역 초역세권. 쾌적한 주거환경 및 우수한 수지 학군." },
+            { name: "수원 광교 자연앤힐스테이트", lat: 37.2882, lng: 127.0535, sale: 145000, jeonse: 75000, reg: "비규제", desc: "광교중앙역 역세권, 호수공원 인프라 및 경기도청 신청사 등 직주근접 우수." },
+            { name: "화성 동탄역 롯데캐슬", lat: 37.1995, lng: 127.0945, sale: 160000, jeonse: 65000, reg: "비규제", desc: "GTX-A 개통 수혜지. 수도권 남부 교통의 핵심이자 동탄 최고의 상권." }
+        ];
+
+        const UPDATE_DATE = "2024-05-24"; 
+        // =========================================================================
+
+        // Format numbers (e.g., 180000 -> 18억)
+        const formatMoney = (manwon) => {
+            const uk = Math.floor(manwon / 10000);
+            const remainder = manwon % 10000;
+            if (remainder === 0) return `${uk}억`;
+            return `${uk}억 ${remainder}만`;
+        };
+
+        document.getElementById('update-date').innerText = UPDATE_DATE;
+
+        // Initialize Map (Centered around Southern Gyeonggi)
+        const map = L.map('map', {zoomControl: false}).setView([37.3, 127.05], 11);
+        L.control.zoom({ position: 'topright' }).addTo(map);
+
+        // Add standard OpenStreetMap tiles
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap contributors & CARTO',
+            maxZoom: 18
+        }).addTo(map);
+
+        let myChart = null; // To store chart instance
+
+        // Add Markers
+        DATA_PAYLOAD.forEach(item => {
+            // Gap & Ratio calc
+            const gap = item.sale - item.jeonse;
+            const ratio = ((item.jeonse / item.sale) * 100).toFixed(1);
+            
+            // Color marker based on regulation
+            const markerColor = item.reg === "투기과열지구" ? "red" : "blue";
+            
+            // Custom HTML marker using Leaflet divIcon
+            const iconHtml = `
+                <div style="background-color: ${markerColor === 'red' ? '#ef4444' : '#3b82f6'}; 
+                            color: white; padding: 4px 8px; border-radius: 12px; font-weight: bold; 
+                            font-size: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); 
+                            white-space: nowrap; border: 2px solid white;">
+                    ${item.name.split(" ")[1]} <span style="font-weight:normal; font-size:10px;">${formatMoney(item.sale)}</span>
+                </div>
+            `;
+            
+            const customIcon = L.divIcon({
+                html: iconHtml,
+                className: 'custom-leaflet-icon',
+                iconSize: null,
+                iconAnchor: [40, 15] // roughly center
+            });
+
+            const marker = L.marker([item.lat, item.lng], {icon: customIcon}).addTo(map);
+
+            // Click Event
+            marker.on('click', () => {
+                // Update Sidebar UI
+                document.getElementById('default-message').classList.add('hidden');
+                document.getElementById('detail-card').classList.remove('hidden');
+                document.getElementById('detail-card').classList.add('flex');
+
+                document.getElementById('apt-name').innerText = item.name;
+                document.getElementById('apt-desc').innerText = item.desc;
+                
+                const badge = document.getElementById('badge-reg');
+                badge.innerText = item.reg;
+                if(item.reg === "비규제") {
+                    badge.className = "text-xs px-2 py-1 rounded font-bold bg-blue-100 text-blue-700";
+                } else {
+                    badge.className = "text-xs px-2 py-1 rounded font-bold bg-red-100 text-red-700";
+                }
+
+                document.getElementById('price-sale').innerText = formatMoney(item.sale);
+                document.getElementById('price-jeonse').innerText = formatMoney(item.jeonse);
+                document.getElementById('gap-ratio').innerHTML = `${ratio}% <span class="text-sm font-normal text-gray-500 ml-1">(투자금 갭: ${formatMoney(gap)})</span>`;
+
+                // Update Chart
+                const ctx = document.getElementById('priceChart').getContext('2d');
+                if (myChart) {
+                    myChart.destroy(); // Destroy previous chart
+                }
+                myChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: ['매매가', '전세가'],
+                        datasets: [{
+                            label: '가격 (단위: 억)',
+                            data: [item.sale / 10000, item.jeonse / 10000],
+                            backgroundColor: ['#3b82f6', '#10b981'],
+                            borderRadius: 6
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+
+                // Pan map to marker slightly offset
+                map.flyTo([item.lat, item.lng], 13, { duration: 0.5 });
+            });
+        });
+    </script>
+</body>
+</html>
